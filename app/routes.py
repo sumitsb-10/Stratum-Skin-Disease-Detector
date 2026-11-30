@@ -1,13 +1,10 @@
-from flask import Flask, request, Response, jsonify
-from flask.templating import render_template
-from flask import request
+from flask import request, render_template
 from werkzeug.utils import secure_filename
 from app import app
 import torch
 import torch.nn.functional as F
 from PIL import Image
 import torchvision.transforms as T
-from torchvision import transforms
 import os
 
 # --- KNOWLEDGE BASE FOR RECOMMENDATIONS ---
@@ -18,6 +15,7 @@ KNOWLEDGE_BASE = {
         "Eczema": {"risk": "Moderate", "advice": "Unusual for oily skin. Check for allergic reaction or irritants.", "urgent": True},
         "Psoriasis": {"risk": "Moderate", "advice": "Keep area clean. Avoid heavy oils and use gentle cleansers.", "urgent": True},
         "Melanoma": {"risk": "Critical", "advice": "Immediate dermatologist consultation required. Do not delay.", "urgent": True},
+        "Basal Cell Carcinoma": {"risk": "Critical", "advice": "Immediate dermatologist consultation required for evaluation and treatment.", "urgent": True},
         "Vitiligo": {"risk": "Moderate", "advice": "Consult a dermatologist for phototherapy options. Use sunscreen on affected areas.", "urgent": False},
         "Warts": {"risk": "Low", "advice": "Common viral infection. Use salicylic acid treatment or see dermatologist for cryotherapy.", "urgent": False},
         "Melasma": {"risk": "Moderate", "advice": "Use broad-spectrum sunscreen daily. Consider hydroquinone or vitamin C serums.", "urgent": False},
@@ -31,6 +29,7 @@ KNOWLEDGE_BASE = {
         "Eczema": {"risk": "Critical", "advice": "Dry skin triggers Eczema flare-ups. Intense hydration needed.", "urgent": True},
         "Psoriasis": {"risk": "High", "advice": "Dryness worsens plaques. Use urea-based moisturizers.", "urgent": True},
         "Melanoma": {"risk": "Critical", "advice": "Immediate dermatologist consultation required. Do not delay.", "urgent": True},
+        "Basal Cell Carcinoma": {"risk": "Critical", "advice": "Immediate dermatologist consultation required for evaluation and treatment.", "urgent": True},
         "Vitiligo": {"risk": "Moderate", "advice": "Keep skin moisturized. Use sunscreen and consult dermatologist for treatment options.", "urgent": False},
         "Warts": {"risk": "Low", "advice": "Keep area moisturized. Use OTC wart treatments or consult dermatologist.", "urgent": False},
         "Melasma": {"risk": "Moderate", "advice": "Protect from sun exposure. Use gentle, hydrating sunscreens.", "urgent": False},
@@ -41,6 +40,10 @@ KNOWLEDGE_BASE = {
     "Normal": {
         "Acne": {"risk": "Low", "advice": "Maintain good skincare routine. Use gentle cleansers.", "urgent": False},
         "Acne Scars": {"risk": "Low", "advice": "Consider retinoid treatments or professional procedures.", "urgent": False},
+        "Eczema": {"risk": "Moderate", "advice": "Keep skin hydrated with fragrance-free moisturizers and avoid triggers.", "urgent": True},
+        "Psoriasis": {"risk": "Moderate", "advice": "Keep area moisturized and consult a dermatologist for topical treatments.", "urgent": True},
+        "Melanoma": {"risk": "Critical", "advice": "Immediate dermatologist consultation required. Do not delay.", "urgent": True},
+        "Basal Cell Carcinoma": {"risk": "Critical", "advice": "Immediate dermatologist consultation required for evaluation and treatment.", "urgent": True},
         "Vitiligo": {"risk": "Moderate", "advice": "Consult dermatologist. Phototherapy and topical treatments available.", "urgent": False},
         "Warts": {"risk": "Low", "advice": "Common condition. OTC treatments available or see dermatologist.", "urgent": False},
         "Melasma": {"risk": "Low", "advice": "Use sunscreen daily. Topical treatments can help fade pigmentation.", "urgent": False},
@@ -73,7 +76,9 @@ print("=" * 50)
 # Load local model
 print("Loading local skin model...")
 try:
-    local_model = torch.load('./skin-model-pokemon.pt', map_location=device, weights_only=False)
+    BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    LOCAL_MODEL_PATH = os.path.join(BASE_DIR, 'skin-model-pokemon.pt')
+    local_model = torch.load(LOCAL_MODEL_PATH, map_location=device, weights_only=False)
     local_model.to(device)
     local_model.eval()
     print("✓ Local skin model loaded successfully!")
@@ -214,51 +219,59 @@ def generate_analysis(skin_condition, skin_type, disease_name, disease_confidenc
 def home_page():
     res = None
     analysis = None
-    
+    error = None
+
     if request.method == 'POST':
         print("\n" + "=" * 50)
         print("NEW PREDICTION REQUEST")
         print("=" * 50)
-        
-        f = request.files['file']
+
+        f = request.files.get('file')
+        if not f or not f.filename:
+            error = "Please choose an image file before submitting."
+            return render_template("index.html", res=res, analysis=analysis, error=error)
+
         filename = secure_filename(f.filename)
+        if not filename:
+            error = "Invalid filename. Please upload a valid image file."
+            return render_template("index.html", res=res, analysis=analysis, error=error)
+
+        os.makedirs(app.config['UPLOAD_PATH'], exist_ok=True)
         path = os.path.join(app.config['UPLOAD_PATH'], filename)
         f.save(path)
         print(f"Image saved to: {path}")
-        
+
         # Get transforms
         tr = get_transforms()
-        img = Image.open(path).convert("RGB")
+        try:
+            img = Image.open(path).convert("RGB")
+        except Exception as e:
+            error = f"Could not read the uploaded file as an image: {e}"
+            return render_template("index.html", res=res, analysis=analysis, error=error)
         print(f"Image size: {img.size}")
-        
+
         # Step 1: Predict using local model
         print("\n--- Step 1: Local Model Prediction ---")
         skin_condition, local_confidence = predict_local(local_model, img, tr, SKIN_CLASSES)
         skin_type = get_skin_type(skin_condition)
         print(f"Skin condition: {skin_condition}, Skin type: {skin_type}")
-        
+
         # Step 2: Run HF model for cancer screening
         print("\n--- Step 2: HuggingFace Cancer Screening ---")
         hf_disease_name, hf_confidence = predict_disease_hf(path)
         print(f"HF Result: {hf_disease_name} ({hf_confidence*100:.1f}%)")
-        
+
         # Step 3: Combine results from both models
         print("\n--- Step 3: Combining Model Results ---")
-        
+
         # Check if local model detected a specific disease (not just skin type)
         local_is_disease = skin_condition.lower() not in SKIN_TYPE_ONLY
-        
+
         # Check if HF model detected a TRUE cancer condition (melanoma specifically)
         # Actinic Keratoses is often a false positive, so we only prioritize melanoma
         high_risk_cancers = ['melanoma', 'basal cell carcinoma']
         hf_is_high_risk = any(cancer.lower() in hf_disease_name.lower() for cancer in high_risk_cancers)
-        
-        # Decision logic:
-        # 1. If HF detected high-risk cancer (melanoma) with very high confidence (>70%), prioritize it
-        # 2. If local model detected a specific disease (vitiligo, acne, etc.), use it
-        # 3. If local model detected skin type with good confidence, trust it
-        # 4. Only use HF for skin type cases if local confidence is very low
-        
+
         if hf_is_high_risk and hf_confidence > 0.7:
             # Very high confidence cancer detection - prioritize this
             disease_name = hf_disease_name
@@ -280,15 +293,15 @@ def home_page():
                 disease_name = skin_condition.replace('-', ' ').title()
                 disease_confidence = local_confidence
                 print(f"Using LOCAL model: {disease_name} ({disease_confidence*100:.1f}%)")
-        
+
         # Step 4: Generate analysis
         print("\n--- Step 4: Generating Analysis ---")
         analysis = generate_analysis(skin_condition, skin_type, disease_name, disease_confidence)
         print(f"Analysis: {analysis}")
-        
-        res = skin_condition
+
+        res = disease_name
         print("\n" + "=" * 50)
         print("PREDICTION COMPLETE")
         print("=" * 50)
 
-    return render_template("index.html", res=res, analysis=analysis)
+    return render_template("index.html", res=res, analysis=analysis, error=error)

@@ -179,7 +179,7 @@
         <br>
         <center><button type="submit" id="submit-button" class="btn">Submit</button></center>
     </form> -->
-        <form action="{{url_for('home_page')}}" method="POST" , enctype="multipart/form-data">
+        <form action="{{url_for('home_page')}}" method="POST" enctype="multipart/form-data">
             <input type="file" id="real-file" name="file" hidden="hidden" accept="image/*" />
             <!-- <input type="file"  id="customFile" name="file" hidden="hidden"/> -->
             <center><button type="button" id="custom-button" for="real-file">Choose A File</button></center>
@@ -244,6 +244,13 @@
         </style>
         <br>
         <br>
+        {% if error %}
+        <div class="container" style="max-width: 600px; margin: 20px auto; padding: 0 20px;">
+            <div style="background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4); border-radius: 12px; padding: 16px 20px; color: #b91c1c; text-align: center; font-size: 1rem;">
+                <strong>Error:</strong> {{ error }}
+            </div>
+        </div>
+        {% endif %}
         {% if res %}
         <!-- Professional AI Analysis Report -->
         <div class="container" style="max-width: 800px; margin: 40px auto; padding: 0 20px;">
@@ -708,7 +715,7 @@
 
 
     <!-- js file link  -->
-    <script src="/static/js/main.js"></script>
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
 </body>
 
 </html>

@@ -21,11 +21,14 @@ window.onscroll = () => {
     let offset = sec.offsetTop - 150;
     let id = sec.getAttribute('id');
 
-    if (top >= offset && top < offset + height) {
+    if (id && top >= offset && top < offset + height) {
+      const activeLink = document.querySelector('header .nav a[href*=' + id + ']');
       navLinks.forEach(links => {
         links.classList.remove('active');
-        document.querySelector('header .nav a[href*=' + id + ']').classList.add('active');
       });
+      if (activeLink) {
+        activeLink.classList.add('active');
+      }
     };
   });
 
